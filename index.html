@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Happy 3D Robot</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:radial-gradient(circle at top,#fff 0,#edf4f8 55%,#dae6ec 100%);color:#263246;font-family:Arial,sans-serif;text-align:center}
+h2{margin:8px 0 5px;color:#46536b}
+p{font-size:14px;margin:5px 0 12px;color:#657187}
+.stage{max-width:850px;margin:auto;background:linear-gradient(145deg,#fdfefe,#edf6f6);border:1px solid #dce9e9;border-radius:24px;overflow:hidden;box-shadow:0 18px 45px #3d657333}
+canvas{display:block;width:100%;height:min(62vh,520px);min-height:330px;touch-action:none;background:transparent}
+.controls{max-width:850px;margin:14px auto;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{border:0;border-radius:12px;padding:11px 14px;background:#6379a5;color:#fff;font-weight:bold;font-size:14px;box-shadow:0 5px 12px #42557724}
+button:active{transform:scale(.97)}
+button.good{background:#279b91}
+button.stop{background:#d65f6e}
+#status{font-size:13px;color:#657187;margin:9px}
+</style>
+</head>
+<body>
+<h2>Happy 3D Robot</h2>
+<p>روبوت ثلاثي الأبعاد بحركات أكتر — اسحبي على الشاشة لتدويره.</p>
+<div class="stage"><canvas id="glcanvas"></canvas></div>
+<div class="controls">
+<button onclick="moveRobot(-.2)">⬅ Left</button>
+<button onclick="moveRobot(.2)">Right ➡</button>
+<button class="good" onclick="startWalk()">Walk</button>
+<button class="stop" onclick="stopWalk()">STOP</button>
+<button onclick="waveBoth()">Move Both Arms</button>
+<button onclick="dance()">Dance</button>
+<button onclick="nodHead()">Move Head</button>
+<button onclick="changeScale(.1)">Scale +</button>
+<button onclick="changeScale(-.1)">Scale −</button>
+<button class="good" onclick="toggleRotate()">Rotate</button>
+<button onclick="resetRobot()">Reset</button>
+</div>
+<div id="status">Status: Ready</div>
+
+<script>
+"use strict";
+const canvas=document.getElementById("glcanvas");
+const gl=canvas.getContext("webgl",{antialias:true,alpha:false});
+const statusEl=document.getElementById("status");
+if(!gl){statusEl.textContent="WebGL is not available in this browser.";throw new Error("WebGL unavailable");}
+
+const vs=`attribute vec3 aPosition;attribute vec3 aNormal;uniform mat4 uMVP;uniform mat4 uModel;varying vec3 vNormal;void main(){ gl_Position=uMVP*vec4(aPosition,1.0); vNormal=normalize(mat3(uModel)*aNormal);}`;
+const fs=`precision mediump float;uniform vec4 uColor;varying vec3 vNormal;void main(){ vec3 N=normalize(vNormal); vec3 L=normalize(vec3(-.45,.8,1.0)); float diffuse=max(dot(N,L),0.0); float rim=pow(1.0-max(N.z,0.0),2.2); float spec=pow(max(dot(N,normalize(vec3(.2,.85,.55))),0.0),18.0); float light=.48+.52*diffuse+.10*rim+.22*spec; gl_FragColor=vec4(uColor.rgb*light,uColor.a);}`;
+function shader(type,src){
+ const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+ return s;
+}
+const program=gl.createProgram();
+gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));
+gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+const A=gl.getAttribLocation(program,"aPosition"),N=gl.getAttribLocation(program,"aNormal");
+const U={mvp:gl.getUniformLocation(program,"uMVP"),model:gl.getUniformLocation(program,"uModel"),color:gl.getUniformLocation(program,"uColor")};
+
+function I(){return [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];}
+function M(a,b){let o=new Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+function T(x,y,z){let m=I();m[12]=x;m[13]=y;m[14]=z;return m;}
+function S(x,y,z){let m=I();m[0]=x;m[5]=y;m[10]=z;return m;}
+function RX(a){let c=Math.cos(a),s=Math.sin(a);return [1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1];}
+function RY(a){let c=Math.cos(a),s=Math.sin(a);return [c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1];}
+function RZ(a){let c=Math.cos(a),s=Math.sin(a);return [c,s,0,0,-s,c,0,0,0,0,1,0,0,0,0,1];}
+function P(f,a,n,z){let q=1/Math.tan(f/2),d=1/(n-z);return [q/a,0,0,0,0,q,0,0,0,0,(z+n)*d,-1,0,0,2*z*n*d,0];}
+function sub(a,b){return a.map((v,i)=>v-b[i]);}
+function dot(a,b){return a.reduce((s,v,i)=>s+v*b[i],0);}
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function unit(v){let l=Math.hypot(...v)||1;return v.map(x=>x/l);}
+function look(eye,at,up){let z=unit(sub(eye,at)),x=unit(cross(up,z)),y=cross(z,x);return [x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1];}
+
+// Rounded-looking cube geometry
+const cube=[];
+const faces=[
+[[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1],[0,0,1]],
+[[1,-1,-1],[-1,-1,-1],[-1,1,-1],[1,1,-1],[0,0,-1]],
+[[-1,1,1],[1,1,1],[1,1,-1],[-1,1,-1],[0,1,0]],
+[[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1],[0,-1,0]],
+[[1,-1,1],[1,-1,-1],[1,1,-1],[1,1,1],[1,0,0]],
+[[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1],[-1,0,0]]
+];
+for(const f of faces)for(const i of [0,1,2,0,2,3])cube.push(...f[i],...f[4]);
+const cubeBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,cubeBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(cube),gl.STATIC_DRAW);
+
+// UV sphere
+const sphere=[];const latN=14,lonN=18;
+for(let a=0;a<latN;a++)for(let b=0;b<lonN;b++){
+ const t=a*Math.PI/latN,u=(a+1)*Math.PI/latN,p=b*2*Math.PI/lonN,q=(b+1)*2*Math.PI/lonN;
+ const v=[
+ [Math.sin(t)*Math.cos(p),Math.cos(t),Math.sin(t)*Math.sin(p)],
+ [Math.sin(u)*Math.cos(p),Math.cos(u),Math.sin(u)*Math.sin(p)],
+ [Math.sin(u)*Math.cos(q),Math.cos(u),Math.sin(u)*Math.sin(q)],
+ [Math.sin(t)*Math.cos(q),Math.cos(t),Math.sin(t)*Math.sin(q)]
+ ];
+ for(const k of [0,1,2,0,2,3])sphere.push(...v[k],...v[k]);
+}
+const sphereBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,sphereBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(sphere),gl.STATIC_DRAW);
+function geometry(buf){gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.vertexAttribPointer(A,3,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(A);gl.vertexAttribPointer(N,3,gl.FLOAT,false,24,12);gl.enableVertexAttribArray(N);}
+let VP=I();
+function shape(buf,count,parent,pos,size,color,rot){
+ let model=M(parent,T(...pos));if(rot)model=M(model,rot);model=M(model,S(...size));
+ gl.uniformMatrix4fv(U.model,false,new Float32Array(model));
+ gl.uniformMatrix4fv(U.mvp,false,new Float32Array(M(VP,model)));
+ gl.uniform4fv(U.color,new Float32Array(color));geometry(buf);gl.drawArrays(gl.TRIANGLES,0,count);
+}
+function cubeAt(p,pos,size,col,rot){shape(cubeBuf,36,p,pos,size,col,rot);}
+function ballAt(p,pos,size,col){shape(sphereBuf,sphere.length/6,p,pos,size,col,null);}
+const C={
+ lilac:[.68,.57,.91,1],purple:[.43,.31,.70,1],mint:[.25,.78,.69,1],
+ cream:[.96,.91,.79,1],coral:[.97,.43,.43,1],navy:[.15,.20,.31,1],
+ white:[1,1,1,1],blue:[.20,.48,.86,1],black:[.04,.06,.10,1],
+ yellow:[1,.76,.29,1],pink:[.98,.58,.70,1],silver:[.70,.77,.84,1],
+ shadow:[.58,.67,.69,.36],sky:[.63,.88,.91,1],peach:[1,.70,.62,1]
+};
+let xPos=0,size=1,turn=0,tilt=-.06,walking=false,phase=0,armPose=0,headPose=0,autoRotate=false,dancing=false;
+let VPbase=I(),last=0;
+function drawRobot(){
+ const root=M(T(xPos,Math.abs(Math.sin(phase))*((walking||dancing)?.055:0),0),S(size,size,size));
+ // soft ground shadow
+ ballAt(root,[0,-1.12,.05],[1.05,.025,.58],C.shadow);
+ // legs: each leg pivots from the hip
+ const legMove=(walking||dancing)?Math.sin(phase)*.58:0;
+ for(const side of [-1,1]){
+  let leg=M(root,T(side*.27,-.62,0));leg=M(leg,RX(side===-1?legMove:-legMove));
+  ballAt(leg,[0,0,0],[.15,.15,.15],C.yellow);
+  cubeAt(leg,[0,-.24,0],[.14,.28,.15],C.mint);
+  ballAt(leg,[0,-.49,.09],[.20,.13,.27],C.navy);
+  cubeAt(leg,[0,-.49,.32],[.13,.025,.025],C.coral);
+ }
+ // body and front panel
+ ballAt(root,[0,.05,0],[.54,.62,.34],C.lilac);
+ cubeAt(root,[0,.02,.31],[.31,.34,.035],C.cream);
+ cubeAt(root,[0,.18,.35],[.15,.085,.025],C.mint);
+ cubeAt(root,[0,.18,.385],[.10,.035,.012],C.sky);
+ ballAt(root,[0,-.10,.37],[.08,.08,.035],C.coral);
+ for(let i=-1;i<=1;i++)ballAt(root,[i*.12,-.25,.36],[.035,.035,.02],i===0?C.coral:C.yellow);
+ // neck
+ ballAt(root,[0,.68,0],[.17,.15,.17],C.yellow);
+ // arms both move; upper and lower sections rotate together
+ const walkArm=(walking||dancing)?Math.sin(phase+Math.PI)*.62:0;
+ for(const side of [-1,1]){
+  const extra=(side===-1?armPose:-armPose);
+  let arm=M(root,T(side*.59,.40,0));
+  arm=M(arm,RZ(side*(walkArm+extra)));
+  ballAt(arm,[0,0,0],[.17,.17,.17],C.coral);
+  cubeAt(arm,[0,-.20,0],[.13,.23,.13],C.mint);
+  let elbow=M(arm,T(0,-.39,0));
+  ballAt(elbow,[0,0,0],[.14,.14,.14],C.yellow);
+  elbow=M(elbow,RZ(-side*.15));
+  cubeAt(elbow,[0,-.18,0],[.12,.20,.12],C.lilac);
+  ballAt(elbow,[0,-.34,.015],[.15,.14,.15],C.coral);
+  for(let f=-1;f<=1;f++)cubeAt(elbow,[f*.075,-.46,.02],[.035,.08,.045],C.cream);
+ }
+ // head
+ let head=M(root,T(0,1.17,0));head=M(head,RY(headPose));
+ ballAt(head,[0,0,0],[.50,.43,.37],C.cream);
+ // side ear pads
+ ballAt(head,[-.49,0,0],[.12,.17,.13],C.mint);
+ ballAt(head,[.49,0,0],[.12,.17,.13],C.mint);
+ // eyes
+ for(const ex of [-.17,.17]){
+  ballAt(head,[ex,.045,.315],[.095,.115,.045],C.white);
+  ballAt(head,[ex+.015,.035,.355],[.045,.06,.025],C.blue);
+  ballAt(head,[ex+.025,.06,.375],[.017,.022,.012],C.white);
+ }
+ // smiling mouth
+ for(let i=-3;i<=3;i++){
+  const x=i*.047,y=-.12-Math.abs(i)*.012;
+  ballAt(head,[x,y,.355],[.025,.018,.012],C.coral);
+ }
+ // antenna with star-like tip
+ cubeAt(head,[0,.47,0],[.035,.16,.035],C.silver);
+ ballAt(head,[0,.61,0],[.10,.10,.10],C.coral);
+ ballAt(head,[0,.61,.095],[.045,.045,.018],C.yellow);
+ // cheeks
+ ballAt(head,[-.30,-.12,.30],[.075,.045,.025],C.peach);
+ ballAt(head,[.30,-.12,.30],[.075,.045,.025],C.peach);
+}
+function resize(){
+ const d=Math.min(devicePixelRatio||1,2),w=Math.max(1,Math.floor(canvas.clientWidth*d)),h=Math.max(1,Math.floor(canvas.clientHeight*d));
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+ gl.viewport(0,0,w,h);
+}
+function render(t){
+ const dt=Math.min((t-last)/1000,.04)||0;last=t;
+ if(walking||dancing)phase+=dt*(dancing?9:7);
+ if(autoRotate)turn+=dt*.7;
+ resize();gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+ gl.clearColor(.94,.975,.98,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const proj=P(Math.PI/4,canvas.width/canvas.height,.1,100);
+ const view=look([0,.25,6.4],[0,.15,0],[0,1,0]);
+ VP=M(proj,M(view,M(RX(tilt),RY(turn))));
+ drawRobot();
+ requestAnimationFrame(render);
+}
+function moveRobot(v){xPos=Math.max(-2,Math.min(2,xPos+v));}
+function startWalk(){walking=true;dancing=false;statusEl.textContent="Status: Walking";}
+function stopWalk(){walking=false;dancing=false;statusEl.textContent="Status: Stopped";}
+function waveBoth(){armPose=armPose===0?1.15:0;statusEl.textContent="Status: Both arms moving";}
+function dance(){dancing=!dancing;walking=false;statusEl.textContent=dancing?"Status: Dancing":"Status: Dance stopped";}
+function nodHead(){headPose=headPose===0?.48:0;statusEl.textContent="Status: Head moved";}
+function changeScale(v){size=Math.max(.6,Math.min(1.45,size+v));}
+function toggleRotate(){autoRotate=!autoRotate;statusEl.textContent=autoRotate?"Status: Rotating":"Status: Rotation stopped";}
+function resetRobot(){xPos=0;size=1;turn=0;tilt=-.06;walking=false;phase=0;armPose=0;headPose=0;autoRotate=false;dancing=false;statusEl.textContent="Status: Ready";}
+let dragging=false,px=0,py=0;
+canvas.addEventListener("pointerdown",e=>{dragging=true;px=e.clientX;py=e.clientY;canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener("pointermove",e=>{if(!dragging)return;turn+=(e.clientX-px)*.01;tilt=Math.max(-.7,Math.min(.7,tilt+(e.clientY-py)*.006));px=e.clientX;py=e.clientY;});
+canvas.addEventListener("pointerup",()=>dragging=false);
+canvas.addEventListener("pointercancel",()=>dragging=false);
+window.addEventListener("keydown",e=>{if(e.key==="ArrowLeft")moveRobot(-.12);if(e.key==="ArrowRight")moveRobot(.12);if(e.code==="Space"){e.preventDefault();walking=!walking;}});
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
